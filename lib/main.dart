@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ultralytics_yolo/yolo.dart';
-import 'package:ultralytics_yolo/yolo_view.dart';
+import 'package:image_picker/image_picker.dart';
+import 'dart:io';
 
 void main() => runApp(YOLODemo());
 
@@ -10,100 +11,99 @@ class YOLODemo extends StatefulWidget {
 }
 
 class _YOLODemoState extends State<YOLODemo> {
-  int detectionCount = 0;
-  bool isModelLoaded = false;
+  YOLO? yolo;
+  File? selectedImage;
+  List<dynamic> results = [];
+  bool isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    loadYOLO();
+  }
+
+  Future<void> loadYOLO() async {
+    setState(() => isLoading = true);
+
+    // Load your custom trained YOLOv11 segmentation model
+    // Plugin expects the Android model to be referenced without the .tflite extension
+    // when the model is placed in android/app/src/main/assets/
+    yolo = YOLO(modelPath: 'custom_model', task: YOLOTask.segment);
+
+    await yolo!.loadModel();
+    setState(() => isLoading = false);
+  }
+
+  Future<void> pickAndDetect() async {
+    final picker = ImagePicker();
+    final image = await picker.pickImage(source: ImageSource.gallery);
+
+    if (image != null) {
+      setState(() {
+        selectedImage = File(image.path);
+        isLoading = true;
+      });
+
+      final imageBytes = await selectedImage!.readAsBytes();
+      final detectionResults = await yolo!.predict(imageBytes);
+
+      setState(() {
+        results = detectionResults['boxes'] as List<dynamic>? ?? [];
+        isLoading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       home: Scaffold(
-        appBar: AppBar(
-          title: Text('Custom YOLO Live Detection'),
-          backgroundColor: Colors.deepPurple,
-        ),
-        body: Column(
-          children: [
-            // Real-time camera detection with your custom model
-            Expanded(
-              child: Stack(
-                children: [
-                  YOLOView(
-                    modelPath: 'custom_model',
-                    task: YOLOTask.segment,
-                    confidenceThreshold: 0.3,
-                    iouThreshold: 0.5,
-                    onResult: (results) {
-                      if (!isModelLoaded) {
-                        setState(() => isModelLoaded = true);
-                      }
-                      setState(() {
-                        detectionCount = results.length;
-                      });
+        appBar: AppBar(title: Text('Custom YOLO Segmentation')),
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (selectedImage != null)
+                Container(height: 300, child: Image.file(selectedImage!)),
 
-                      // Print detailed results
-                      if (results.isNotEmpty) {
-                        for (var result in results) {
-                          print(
-                            'Detected: ${result.className} - ${(result.confidence * 100).toStringAsFixed(1)}%',
-                          );
-                          if (result.mask != null) {
-                            print('  • Has segmentation mask');
-                          }
-                        }
-                      }
-                    },
-                  ),
+              SizedBox(height: 20),
 
-                  // Loading indicator
-                  if (!isModelLoaded)
-                    Center(
-                      child: Container(
-                        padding: EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(color: Colors.white),
-                            SizedBox(height: 16),
-                            Text(
-                              'Initializing Camera...',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                              ),
-                            ),
-                          ],
-                        ),
+              if (isLoading)
+                CircularProgressIndicator()
+              else
+                Text('Detected ${results.length} objects'),
+
+              SizedBox(height: 20),
+
+              ElevatedButton(
+                onPressed: yolo != null ? pickAndDetect : null,
+                child: Text('Pick Image & Detect'),
+              ),
+
+              SizedBox(height: 20),
+
+              // Show segmentation results
+              Expanded(
+                child: ListView.builder(
+                  itemCount: results.length,
+                  itemBuilder: (context, index) {
+                    final box = results[index];
+                    final hasMask = box.containsKey('mask');
+                    return ListTile(
+                      leading: Icon(
+                        hasMask ? Icons.check_circle : Icons.crop_square,
+                        color: hasMask ? Colors.green : Colors.grey,
                       ),
-                    ),
-                ],
+                      title: Text(box['class'] ?? 'Unknown'),
+                      subtitle: Text(
+                        'Confidence: ${(box['confidence'] * 100).toStringAsFixed(1)}%${hasMask ? ' • Mask available' : ''}',
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
-
-            // Detection counter overlay
-            Container(
-              padding: EdgeInsets.all(16),
-              color: Colors.black87,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.visibility, color: Colors.white),
-                  SizedBox(width: 8),
-                  Text(
-                    'Detecting $detectionCount objects',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
